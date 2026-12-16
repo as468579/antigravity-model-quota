@@ -576,3 +576,25 @@ select {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+.toast {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 50;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  max-width: 360px;
+}
+
+.toast-error {
+  border-color: var(--crit-color);
+  color: var(--crit-color);
+}
+

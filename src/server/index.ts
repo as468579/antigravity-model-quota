@@ -146,6 +146,9 @@ export function createQuotaMcpServer(config: ServerConfig): McpServer {
       _meta: {
         ui: {
           prefersBorder: false,
+          permissions: {
+            clipboardWrite: {},
+          },
         },
       },
     },
@@ -163,6 +166,9 @@ export function createQuotaMcpServer(config: ServerConfig): McpServer {
             _meta: {
               ui: {
                 prefersBorder: false,
+                permissions: {
+                  clipboardWrite: {},
+                },
               },
             },
           },

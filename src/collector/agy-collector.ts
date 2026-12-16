@@ -97,8 +97,8 @@ function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
-function inferBucketKind(id: string, label: string): BucketKind {
-  const haystack = `${id} ${label}`.toLowerCase();
+function inferBucketKind(id: string, label: string, windowHint = ''): BucketKind {
+  const haystack = `${windowHint} ${id} ${label}`.toLowerCase();
   if (/5\s*h|five.?hour|short|rolling|session/.test(haystack)) {
     return 'five_hour';
   }
@@ -179,7 +179,8 @@ function normalizeBucket(raw: unknown, index: number): QuotaBucket | null {
         : typeof obj.description === 'string'
           ? obj.description
           : undefined;
-  const kind = inferBucketKind(id, rawLabel ?? '');
+  const windowHint = typeof obj.window === 'string' ? obj.window : '';
+  const kind = inferBucketKind(id, rawLabel ?? '', windowHint);
   const label = friendlyBucketLabel(id, rawLabel, kind);
   const { resetTime, isFullUnused } = parseResetTime(
     obj.reset_time ?? obj.resetTime ?? obj.resets_at ?? obj.resetsAt,
@@ -201,9 +202,12 @@ function normalizeGroup(raw: unknown, index: number): ModelQuotaGroup | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
 
-  const id = String(
-    obj.id ?? obj.group_id ?? obj.groupId ?? obj.model ?? `group-${index}`,
-  );
+  const rawId = obj.id ?? obj.group_id ?? obj.groupId ?? obj.name ?? obj.model ?? `group-${index}`;
+  const id = String(rawId)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || `group-${index}`;
   const name = String(
     obj.display_name ??
       obj.displayName ??

@@ -20,6 +20,58 @@ let hiddenSeries = new Set<string>();
 let confirmClearArmed = false;
 let autoRefreshTimer: number | null = null;
 let countdownTimer: number | null = null;
+let toastState: { message: string; isError: boolean } | null = null;
+let toastTimer: number | null = null;
+let eventsDelegated = false;
+
+function showToast(message: string, isError = false): void {
+  toastState = { message, isError };
+  if (toastTimer !== null) window.clearTimeout(toastTimer);
+  renderToast();
+  toastTimer = window.setTimeout(() => {
+    toastState = null;
+    renderToast();
+  }, 3500);
+}
+
+function renderToast(): void {
+  const existing = document.getElementById('mq-toast');
+  if (!toastState) {
+    existing?.remove();
+    return;
+  }
+  const el = existing ?? document.createElement('div');
+  el.id = 'mq-toast';
+  el.className = `toast${toastState.isError ? ' toast-error' : ''}`;
+  el.textContent = toastState.message;
+  if (!existing) document.body.appendChild(el);
+}
+
+async function copyTextSafe(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback
+    }
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 function escapeHtml(text: string): string {
   return text
@@ -338,72 +390,82 @@ function render(): void {
     renderTrendChart(chartHost, vm.trends[activeTrendTab], hiddenSeries);
   }
 
-  bindEvents();
+  ensureDelegatedEvents();
   scheduleAutoRefresh(vm.preferences.autoRefreshSeconds);
 }
 
-function bindEvents(): void {
-  rootEl.querySelectorAll<HTMLButtonElement>('[data-action="refresh"]').forEach((btn) => {
-    btn.addEventListener('click', () => void handleRefresh());
-  });
+function ensureDelegatedEvents(): void {
+  if (eventsDelegated) return;
+  eventsDelegated = true;
 
-  rootEl.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const text = btn.dataset.copy ?? '';
-      try {
-        await navigator.clipboard.writeText(text);
-        const orig = btn.textContent;
-        btn.textContent = '已複製';
-        window.setTimeout(() => {
-          btn.textContent = orig;
-        }, 1400);
-      } catch {
-        btn.textContent = '請手動複製';
-      }
-    });
-  });
+  rootEl.addEventListener('click', (event) => {
+    const target = event.target as HTMLElement | null;
+    if (!target) return;
 
-  const select = document.getElementById(
-    'auto-refresh-select',
-  ) as HTMLSelectElement | null;
-  select?.addEventListener('change', () => {
-    const seconds = Number(select.value);
-    void handleSavePreferences(seconds);
-  });
+    const refreshBtn = target.closest<HTMLButtonElement>('[data-action="refresh"]');
+    if (refreshBtn) {
+      void handleRefresh();
+      return;
+    }
 
-  rootEl.querySelectorAll<HTMLButtonElement>('[data-trend-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      activeTrendTab = btn.dataset.trendTab as TrendTab;
+    const copyBtn = target.closest<HTMLButtonElement>('[data-copy]');
+    if (copyBtn) {
+      const text = copyBtn.dataset.copy ?? '';
+      void copyTextSafe(text).then((ok) => {
+        if (ok) {
+          const orig = copyBtn.textContent;
+          copyBtn.textContent = '已複製';
+          showToast('已複製指令到剪貼簿');
+          window.setTimeout(() => {
+            if (copyBtn.isConnected && orig) copyBtn.textContent = orig;
+          }, 1400);
+        } else {
+          showToast('剪貼簿受限，請直接選取指令複製', true);
+        }
+      });
+      return;
+    }
+
+    const tabBtn = target.closest<HTMLButtonElement>('[data-trend-tab]');
+    if (tabBtn?.dataset.trendTab) {
+      activeTrendTab = tabBtn.dataset.trendTab as TrendTab;
       render();
-    });
-  });
+      return;
+    }
 
-  rootEl.querySelectorAll<HTMLButtonElement>('[data-toggle-series]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.toggleSeries ?? '';
+    const toggleBtn = target.closest<HTMLButtonElement>('[data-toggle-series]');
+    if (toggleBtn?.dataset.toggleSeries) {
+      const id = toggleBtn.dataset.toggleSeries;
       if (hiddenSeries.has(id)) hiddenSeries.delete(id);
       else hiddenSeries.add(id);
       render();
-    });
-  });
-
-  const clearBtn = rootEl.querySelector<HTMLButtonElement>(
-    '[data-action="clear-history"]',
-  );
-  clearBtn?.addEventListener('click', () => {
-    if (!confirmClearArmed) {
-      confirmClearArmed = true;
-      render();
-      window.setTimeout(() => {
-        if (confirmClearArmed) {
-          confirmClearArmed = false;
-          render();
-        }
-      }, 4000);
       return;
     }
-    confirmClearArmed = false;
-    void handleClearHistory();
+
+    const clearBtn = target.closest<HTMLButtonElement>('[data-action="clear-history"]');
+    if (clearBtn) {
+      if (!confirmClearArmed) {
+        confirmClearArmed = true;
+        render();
+        window.setTimeout(() => {
+          if (confirmClearArmed) {
+            confirmClearArmed = false;
+            render();
+          }
+        }, 4000);
+        return;
+      }
+      confirmClearArmed = false;
+      void handleClearHistory();
+    }
+  });
+
+  rootEl.addEventListener('change', (event) => {
+    const target = event.target as HTMLElement | null;
+    if (target && target.id === 'auto-refresh-select') {
+      const select = target as HTMLSelectElement;
+      void handleSavePreferences(Number(select.value));
+    }
   });
 }
 
@@ -436,12 +498,19 @@ async function handleRefresh(): Promise<void> {
   render();
   try {
     currentVm = await bridge.refresh();
+    if (currentVm.status === 'ok') {
+      showToast(`已更新額度（${new Date(currentVm.checkedAt).toLocaleTimeString()}）`);
+    } else {
+      showToast(currentVm.errorMessage || '重新檢查完成，尚未取得額度', true);
+    }
   } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    showToast(`刷新失敗：${msg}`, true);
     if (currentVm) {
       currentVm = {
         ...currentVm,
         status: 'error',
-        errorMessage: err instanceof Error ? err.message : String(err),
+        errorMessage: msg,
       };
     }
   } finally {
@@ -453,18 +522,30 @@ async function handleRefresh(): Promise<void> {
 async function handleSavePreferences(autoRefreshSeconds: number): Promise<void> {
   try {
     currentVm = await bridge.savePreferences(autoRefreshSeconds);
+    const label =
+      autoRefreshSeconds === 0
+        ? '已關閉自動更新'
+        : `已設定每 ${autoRefreshSeconds / 60} 分鐘自動更新`;
+    showToast(label);
     render();
-  } catch {
-    // Keep existing UI state if saving fails
+  } catch (err) {
+    showToast(
+      `儲存設定失敗：${err instanceof Error ? err.message : String(err)}`,
+      true,
+    );
   }
 }
 
 async function handleClearHistory(): Promise<void> {
   try {
     currentVm = await bridge.clearHistory();
+    showToast('已清空歷史快照紀錄');
     render();
-  } catch {
-    // Keep existing UI state if clearing fails
+  } catch (err) {
+    showToast(
+      `清空歷史失敗：${err instanceof Error ? err.message : String(err)}`,
+      true,
+    );
   }
 }
 

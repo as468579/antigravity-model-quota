@@ -19,6 +19,21 @@ export interface QuotaBridge {
   clearHistory(): Promise<QuotaDashboardViewModel>;
 }
 
+function extractErrorText(result: unknown): string | null {
+  if (!result || typeof result !== 'object') return null;
+  const r = result as {
+    isError?: boolean;
+    content?: Array<{ type?: string; text?: string }>;
+  };
+  if (!r.isError) return null;
+  const text = r.content
+    ?.filter((c) => c?.type === 'text' && typeof c.text === 'string')
+    .map((c) => c.text)
+    .join('\n')
+    .trim();
+  return text || 'MCP 工具回傳錯誤';
+}
+
 function extractViewModel(result: unknown): QuotaDashboardViewModel | null {
   if (!result || typeof result !== 'object') return null;
   const r = result as { structuredContent?: unknown };
@@ -26,6 +41,17 @@ function extractViewModel(result: unknown): QuotaDashboardViewModel | null {
     return r.structuredContent as QuotaDashboardViewModel;
   }
   return null;
+}
+
+function unwrapToolResult(
+  result: unknown,
+  fallbackError: string,
+): QuotaDashboardViewModel {
+  const errText = extractErrorText(result);
+  if (errText) throw new Error(errText);
+  const vm = extractViewModel(result);
+  if (!vm) throw new Error(fallbackError);
+  return vm;
 }
 
 /**
@@ -77,9 +103,7 @@ export function createQuotaBridge(appName = 'Model Quota'): QuotaBridge {
         name: 'refresh_quota',
         arguments: {},
       });
-      const vm = extractViewModel(result);
-      if (!vm) throw new Error('無法取得更新後的額度資料');
-      return vm;
+      return unwrapToolResult(result, '無法取得更新後的額度資料');
     },
 
     async savePreferences(
@@ -89,9 +113,7 @@ export function createQuotaBridge(appName = 'Model Quota'): QuotaBridge {
         name: 'save_preferences',
         arguments: { autoRefreshSeconds },
       });
-      const vm = extractViewModel(result);
-      if (!vm) throw new Error('儲存設定後回傳格式錯誤');
-      return vm;
+      return unwrapToolResult(result, '儲存設定後回傳格式錯誤');
     },
 
     async clearHistory(): Promise<QuotaDashboardViewModel> {
@@ -99,9 +121,7 @@ export function createQuotaBridge(appName = 'Model Quota'): QuotaBridge {
         name: 'clear_history',
         arguments: {},
       });
-      const vm = extractViewModel(result);
-      if (!vm) throw new Error('清空歷史後回傳格式錯誤');
-      return vm;
+      return unwrapToolResult(result, '清空歷史後回傳格式錯誤');
     },
   };
 }
