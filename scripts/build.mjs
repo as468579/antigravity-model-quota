@@ -12,7 +12,7 @@ function parseThemeArg(argv) {
     if (argv[i].startsWith('--ui=')) return argv[i].slice('--ui='.length);
     if (argv[i] === '--ui' && argv[i + 1]) return argv[i + 1];
   }
-  return process.env.MODEL_QUOTA_UI_THEME || 'default';
+  return process.env.MODEL_QUOTA_UI_THEME || 'leetcode';
 }
 
 const themeName = parseThemeArg(process.argv.slice(2));

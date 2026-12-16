@@ -59,10 +59,12 @@ The codebase is intentionally split into three independent layers connected by a
 
 ### Swapping the UI Quickly
 
-- **Option A — Build-time Theme Switch**: Add a new theme folder under `src/ui/themes/<theme-name>/` (`index.html`, `styles.css`, `main.ts`) importing `createQuotaBridge` from `../../sdk/bridge.js`, then build with:
+- **Option A — Build-time Theme Switch**: Included themes live under `src/ui/themes/` (`leetcode` is the default; `default` is also included). Add your own theme folder (`index.html`, `styles.css`, `main.ts`) importing `createQuotaBridge` from `../../sdk/bridge.js`, then build with:
 
 ```bash
-npm run build -- --ui=<theme-name>
+npm run build -- --ui=leetcode
+# or switch back to the classic theme:
+npm run build -- --ui=default
 ```
 
 - **Option B — Runtime Hot-Swap (No Rebuild)**: Set `MODEL_QUOTA_UI_HTML` in `mcp_config.json` (or pass `--ui-html=<path>`) to any self-contained HTML file. The server re-reads the HTML file each time the view opens, so reopening **Model Quota** immediately shows your new UI.
