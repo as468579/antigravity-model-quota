@@ -1,4 +1,4 @@
-import type { TrendSeries } from '../../../shared/contract.js';
+import type { TrendSeries } from '../shared/contract.js';
 
 const LC_PALETTE = [
   '#00b8a3', // LeetCode Easy Teal

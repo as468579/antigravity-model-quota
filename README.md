@@ -57,16 +57,9 @@ The codebase is intentionally split into three independent layers connected by a
 2. **Analytics & Storage (`src/analytics/`)**: Persists 7-day rolling snapshots and user preferences in `${PLUGIN_DATA}`, and pre-computes all statistics (health tiers, deltas, KPI highlights, trend series).
 3. **Pluggable UI (`src/ui/`)**: Consumes only the pre-computed `QuotaDashboardViewModel` via the reusable `src/ui/sdk/bridge.ts` helper.
 
-### Swapping the UI Quickly
+### Replacing the UI Quickly
 
-- **Option A — Build-time Theme Switch**: Included themes live under `src/ui/themes/` (`leetcode` is the default; `default` is also included). Add your own theme folder (`index.html`, `styles.css`, `main.ts`) importing `createQuotaBridge` from `../../sdk/bridge.js`, then build with:
-
-```bash
-npm run build -- --ui=leetcode
-# or switch back to the classic theme:
-npm run build -- --ui=default
-```
-
+- **Option A — Replace `src/ui/`**: Keep `src/ui/sdk/bridge.ts` and swap `index.html`, `styles.css`, and `main.ts` to consume `QuotaDashboardViewModel` v1.0, then run `npm run deploy`.
 - **Option B — Runtime Hot-Swap (No Rebuild)**: Set `MODEL_QUOTA_UI_HTML` in `mcp_config.json` (or pass `--ui-html=<path>`) to any self-contained HTML file. The server re-reads the HTML file each time the view opens, so reopening **Model Quota** immediately shows your new UI.
 
 ### MCP Server Surface (`src/server/index.ts`)

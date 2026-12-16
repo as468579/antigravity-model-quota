@@ -1,7 +1,7 @@
 import type {
   ModelGroupView,
   QuotaDashboardViewModel,
-} from '../../../shared/contract.js';
+} from '../shared/contract.js';
 
 function healthStroke(health: ModelGroupView['health']): string {
   if (health === 'healthy') return 'var(--lc-easy)';

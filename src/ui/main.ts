@@ -3,8 +3,8 @@ import type {
   QuotaBucketView,
   QuotaDashboardViewModel,
   TrendSeries,
-} from '../../../shared/contract.js';
-import { createQuotaBridge } from '../../sdk/bridge.js';
+} from '../shared/contract.js';
+import { createQuotaBridge } from './sdk/bridge.js';
 import { lcSeriesColor, renderLeetCodeTrendChart } from './chart.js';
 import { renderLeetCodeRing, renderSevenDayActivity } from './ring.js';
 
