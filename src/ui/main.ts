@@ -13,8 +13,11 @@ type TrendTab = 'fiveHour' | 'weekly' | 'other';
 const rootEl = document.getElementById('app')!;
 const bridge = createQuotaBridge('Model Quota');
 
+const RETURN_REFRESH_COOLDOWN_MS = 15_000;
+
 let currentVm: QuotaDashboardViewModel | null = null;
 let isRefreshing = false;
+let lastCheckedMs = 0;
 let activeTrendTab: TrendTab = 'fiveHour';
 let hiddenSeries = new Set<string>();
 let confirmClearArmed = false;
@@ -23,6 +26,7 @@ let countdownTimer: number | null = null;
 let toastState: { message: string; isError: boolean } | null = null;
 let toastTimer: number | null = null;
 let eventsDelegated = false;
+let returnListenersAttached = false;
 
 function escapeHtml(text: string): string {
   return text
@@ -492,7 +496,7 @@ function scheduleAutoRefresh(seconds: number): void {
   }
   if (seconds > 0) {
     autoRefreshTimer = window.setInterval(() => {
-      if (!isRefreshing) void handleRefresh();
+      if (!isRefreshing) void handleRefresh('auto');
     }, seconds * 1000);
   }
 }
@@ -509,14 +513,22 @@ function startCountdownTicker(): void {
   }, 1000);
 }
 
-async function handleRefresh(): Promise<void> {
+async function handleRefresh(reason: 'manual' | 'auto' | 'return' = 'manual'): Promise<void> {
   if (isRefreshing) return;
   isRefreshing = true;
   render();
   try {
     currentVm = await bridge.refresh();
+    lastCheckedMs = Date.now();
     if (currentVm.status === 'ok') {
-      showToast(`已更新額度（${new Date(currentVm.checkedAt).toLocaleTimeString()}）`);
+      const timeStr = new Date(currentVm.checkedAt).toLocaleTimeString();
+      const prefix =
+        reason === 'return'
+          ? '切回頁面已自動更新'
+          : reason === 'auto'
+            ? '已定時更新額度'
+            : '已更新額度';
+      showToast(`${prefix}（${timeStr}）`);
     } else {
       showToast(currentVm.errorMessage || '重新檢查完成', true);
     }
@@ -529,6 +541,41 @@ async function handleRefresh(): Promise<void> {
   } finally {
     isRefreshing = false;
     render();
+  }
+}
+
+function maybeRefreshOnReturn(): void {
+  if (!currentVm || isRefreshing) return;
+  if (Date.now() - lastCheckedMs < RETURN_REFRESH_COOLDOWN_MS) return;
+  void handleRefresh('return');
+}
+
+function setupReturnToViewRefresh(): void {
+  if (returnListenersAttached) return;
+  returnListenersAttached = true;
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      maybeRefreshOnReturn();
+    }
+  });
+
+  window.addEventListener('focus', () => {
+    maybeRefreshOnReturn();
+  });
+
+  if (typeof IntersectionObserver !== 'undefined') {
+    let wasHidden = false;
+    const observer = new IntersectionObserver((entries) => {
+      const visible = entries.some((e) => e.isIntersecting);
+      if (!visible) {
+        wasHidden = true;
+      } else if (wasHidden) {
+        wasHidden = false;
+        maybeRefreshOnReturn();
+      }
+    });
+    observer.observe(rootEl);
   }
 }
 
@@ -564,6 +611,7 @@ async function handleClearHistory(): Promise<void> {
 
 async function bootstrap(): Promise<void> {
   startCountdownTicker();
+  setupReturnToViewRefresh();
   try {
     await bridge.connect({
       onLoading: () => {
@@ -578,6 +626,7 @@ async function bootstrap(): Promise<void> {
       },
       onData: (vm) => {
         currentVm = vm;
+        lastCheckedMs = Date.now();
         isRefreshing = false;
         render();
       },
