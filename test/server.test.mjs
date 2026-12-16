@@ -84,7 +84,7 @@ test('MCP server exposes Global View entrypoint, app-only tools, and hot-swappab
     // Call open_quota_dashboard with {} (just like Global View entrypoint launch)
     const openRes = await client.callTool({ name: 'open_quota_dashboard', arguments: {} });
     const vm = openRes.structuredContent;
-    assert.equal(vm.schemaVersion, '1.0');
+    assert.equal(vm.schemaVersion, '1.1');
     assert.equal(vm.status, 'ok');
     assert.equal(vm.groups.length, 1);
     assert.equal(vm.summary.snapshotCount, 1);

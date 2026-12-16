@@ -9,7 +9,7 @@ import {
   classifyHealth,
 } from '../dist/server.mjs';
 
-function makeSnapshot(timestamp, gemini5h, claude5h) {
+function makeSnapshot(timestamp, gemini5h, claude5h, resetTime = '2026-12-17T07:00:00.000Z') {
   return {
     timestamp,
     groups: [
@@ -25,7 +25,7 @@ function makeSnapshot(timestamp, gemini5h, claude5h) {
             kind: 'five_hour',
             remainingFraction: gemini5h,
             remainingPercent: Math.round(gemini5h * 1000) / 10,
-            resetTime: '2026-12-17T07:00:00.000Z',
+            resetTime,
             isFullUnused: false,
           },
         ],
@@ -42,7 +42,7 @@ function makeSnapshot(timestamp, gemini5h, claude5h) {
             kind: 'five_hour',
             remainingFraction: claude5h,
             remainingPercent: Math.round(claude5h * 1000) / 10,
-            resetTime: '2026-12-17T07:00:00.000Z',
+            resetTime,
             isFullUnused: false,
           },
         ],
@@ -106,7 +106,7 @@ test('buildDashboardViewModel computes KPI highlights, deltas, trends, and cache
     preferences: { autoRefreshSeconds: 60 },
   });
 
-  assert.equal(vm.schemaVersion, '1.0');
+  assert.equal(vm.schemaVersion, '1.1');
   assert.equal(vm.usingCachedSnapshot, false);
   assert.equal(vm.summary.totalGroups, 2);
   assert.equal(vm.summary.healthyCount, 1);
@@ -115,8 +115,15 @@ test('buildDashboardViewModel computes KPI highlights, deltas, trends, and cache
   assert.equal(vm.summary.mostConstrainedGroup?.id, 'claude');
   assert.equal(vm.groups[0].buckets[0].deltaPercent, -8);
   assert.equal(vm.groups[1].buckets[0].deltaPercent, -15);
-  assert.equal(vm.trends.fiveHour.length, 2);
-  assert.equal(vm.trends.fiveHour[0].points.length, 2);
+  assert.equal(vm.trends.fiveHour.series.length, 2);
+  assert.equal(vm.trends.fiveHour.series[0].points.length, 2);
+  // First snapshot baseline: gemini used 20%, then +8% -> 28%
+  assert.equal(vm.trends.fiveHour.series[0].points[0].cumulativeUsedPercent, 20);
+  assert.equal(vm.trends.fiveHour.series[0].points[1].cumulativeUsedPercent, 28);
+  assert.equal(vm.trends.fiveHour.series[0].points[1].deltaUsedPercent, 8);
+  // Claude: used 70%, then +15% -> 85%
+  assert.equal(vm.trends.fiveHour.series[1].totalUsedPercent, 85);
+  assert.equal(vm.trends.fiveHour.dailyActivity.length, 7);
 
   // Error fallback preserves latest cached snapshot
   const fallbackVm = buildDashboardViewModel({
@@ -134,4 +141,28 @@ test('buildDashboardViewModel computes KPI highlights, deltas, trends, and cache
   assert.equal(fallbackVm.status, 'error');
   assert.equal(fallbackVm.usingCachedSnapshot, true);
   assert.equal(fallbackVm.groups.length, 2);
+});
+
+test('cumulative usage accumulates across 5h bucket resets even beyond 100%', () => {
+  // Window 1: gemini 20% remaining (80% used), then resets to new window with 55% remaining (45% used)
+  const w1 = makeSnapshot('2026-12-17T02:00:00.000Z', 0.2, 1.0, '2026-12-17T05:00:00.000Z');
+  const w2 = makeSnapshot('2026-12-17T08:00:00.000Z', 0.55, 0.9, '2026-12-17T10:00:00.000Z');
+
+  const vm = buildDashboardViewModel({
+    collectorResult: {
+      status: 'ok',
+      checkedAt: w2.timestamp,
+      agyPath: 'agy.exe',
+      snapshot: w2,
+    },
+    history: [w1, w2],
+    preferences: { autoRefreshSeconds: 0 },
+  });
+
+  const geminiSeries = vm.trends.fiveHour.series.find((s) => s.groupId === 'gemini');
+  assert.equal(geminiSeries.points[0].cumulativeUsedPercent, 80);
+  assert.equal(geminiSeries.points[1].deltaUsedPercent, 45);
+  assert.equal(geminiSeries.points[1].cumulativeUsedPercent, 125);
+  assert.equal(geminiSeries.totalUsedPercent, 125);
+  assert.equal(vm.trends.fiveHour.totalUsedPercent, 135);
 });

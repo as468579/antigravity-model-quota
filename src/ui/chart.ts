@@ -1,12 +1,12 @@
 import type { TrendSeries } from '../shared/contract.js';
 
 const LC_PALETTE = [
-  '#00b8a3', // LeetCode Easy Teal
-  '#ffa116', // LeetCode Brand Orange
-  '#38bdf8', // Sky
-  '#a78bfa', // Violet
-  '#ff375f', // LeetCode Hard Coral
-  '#ffc01e', // LeetCode Medium Gold
+  '#00b8a3',
+  '#ffa116',
+  '#38bdf8',
+  '#a78bfa',
+  '#ff375f',
+  '#ffc01e',
 ];
 
 export function lcSeriesColor(index: number): string {
@@ -29,6 +29,15 @@ function formatAxisTime(tsMs: number, spanMs: number): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+function computeNiceYMax(maxVal: number): number {
+  if (maxVal <= 10) return 10;
+  if (maxVal <= 20) return 20;
+  if (maxVal <= 40) return 40;
+  if (maxVal <= 60) return 60;
+  if (maxVal <= 100) return 100;
+  return Math.ceil(maxVal / 50) * 50;
+}
+
 export function renderLeetCodeTrendChart(
   container: HTMLElement,
   allSeries: TrendSeries[],
@@ -39,50 +48,56 @@ export function renderLeetCodeTrendChart(
     .filter(({ series }) => !hiddenGroupIds.has(series.groupId));
 
   const timestamps: number[] = [];
+  let maxUsage = 0;
   for (const { series } of visible) {
     for (const p of series.points) {
       const ms = new Date(p.timestamp).getTime();
       if (Number.isFinite(ms)) timestamps.push(ms);
+      if (p.cumulativeUsedPercent > maxUsage) {
+        maxUsage = p.cumulativeUsedPercent;
+      }
     }
   }
 
   if (timestamps.length === 0) {
     container.innerHTML =
-      '<div class="lc-chart-empty">尚無足夠的趨勢資料點，點擊「立即刷新」累積快照後將自動繪製消耗曲線。</div>';
+      '<div class="lc-chart-empty">尚無使用量紀錄，點擊「立即刷新」累積快照後將自動繪製累計使用曲線。</div>';
     return;
   }
 
   const width = 880;
   const height = 240;
-  const pad = { top: 18, right: 20, bottom: 32, left: 44 };
+  const pad = { top: 18, right: 20, bottom: 32, left: 48 };
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
 
   const minTs = Math.min(...timestamps);
   const maxTs = Math.max(...timestamps);
   const spanMs = Math.max(maxTs - minTs, 60_000);
+  const yMax = computeNiceYMax(maxUsage);
 
   const xOf = (ts: number): number => {
     if (maxTs === minTs) return pad.left + plotW / 2;
     return pad.left + ((ts - minTs) / (maxTs - minTs)) * plotW;
   };
-  const yOf = (pct: number): number => {
-    const clamped = Math.max(0, Math.min(100, pct));
-    return pad.top + ((100 - clamped) / 100) * plotH;
+  const yOf = (val: number): number => {
+    const clamped = Math.max(0, Math.min(yMax, val));
+    return pad.top + ((yMax - clamped) / yMax) * plotH;
   };
 
   const defs = visible
     .map(
       ({ color, idx }) => `
       <linearGradient id="lc-area-${idx}" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="${color}" stop-opacity="0.22" />
+        <stop offset="0%" stop-color="${color}" stop-opacity="0.24" />
         <stop offset="100%" stop-color="${color}" stop-opacity="0.0" />
       </linearGradient>
     `,
     )
     .join('');
 
-  const yGrid = [0, 25, 50, 75, 100]
+  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((r) => Math.round(yMax * r * 10) / 10);
+  const yGrid = yTicks
     .map((t) => {
       const y = yOf(t);
       return `
@@ -107,7 +122,7 @@ export function renderLeetCodeTrendChart(
       const pts = series.points
         .map((p) => ({
           x: xOf(new Date(p.timestamp).getTime()),
-          y: yOf(p.remainingPercent),
+          y: yOf(p.cumulativeUsedPercent),
         }))
         .filter((p) => Number.isFinite(p.x));
 
@@ -139,7 +154,7 @@ export function renderLeetCodeTrendChart(
 
   container.innerHTML = `
     <div class="lc-chart-wrap">
-      <svg class="lc-chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="近 7 天額度消耗曲線">
+      <svg class="lc-chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="近 7 天累計使用量曲線">
         <defs>${defs}</defs>
         ${yGrid}
         ${xLabels}
@@ -185,13 +200,17 @@ export function renderLeetCodeTrendChart(
           (p) => new Date(p.timestamp).getTime() === nearest,
         );
         if (!pt) return '';
+        const inc =
+          pt.deltaUsedPercent > 0
+            ? `<span style="color:var(--lc-brand);font-size:11px;margin-left:4px">(+${pt.deltaUsedPercent}%)</span>`
+            : '';
         return `
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:4px">
             <span style="display:inline-flex;align-items:center;gap:6px">
               <span class="lc-dot" style="background:${color}"></span>
               <span>${escapeHtml(series.groupName)}</span>
             </span>
-            <strong>${pt.remainingPercent}%</strong>
+            <span><strong>${pt.cumulativeUsedPercent}%</strong>${inc}</span>
           </div>
         `;
       })
@@ -200,7 +219,7 @@ export function renderLeetCodeTrendChart(
 
     tooltip.innerHTML = `
       <div style="color:var(--lc-text-muted);font-size:11px;margin-bottom:4px">
-        ${escapeHtml(new Date(nearest).toLocaleString())}
+        ${escapeHtml(new Date(nearest).toLocaleString())} · 累計使用量
       </div>
       ${rows}
     `;
@@ -208,7 +227,7 @@ export function renderLeetCodeTrendChart(
 
     const leftPx = (x / width) * rect.width;
     const placeRight = leftPx < rect.width * 0.65;
-    tooltip.style.left = placeRight ? `${leftPx + 12}px` : `${Math.max(8, leftPx - 185)}px`;
+    tooltip.style.left = placeRight ? `${leftPx + 12}px` : `${Math.max(8, leftPx - 210)}px`;
     tooltip.style.top = '10px';
   });
 

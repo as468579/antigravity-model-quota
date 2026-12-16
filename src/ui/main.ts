@@ -125,10 +125,10 @@ function extractModelTags(description: string): string[] {
 }
 
 function pickDefaultTrendTab(vm: QuotaDashboardViewModel): TrendTab {
-  if (vm.trends[activeTrendTab].length > 0) return activeTrendTab;
-  if (vm.trends.fiveHour.length > 0) return 'fiveHour';
-  if (vm.trends.weekly.length > 0) return 'weekly';
-  if (vm.trends.other.length > 0) return 'other';
+  if (vm.trends[activeTrendTab].series.length > 0) return activeTrendTab;
+  if (vm.trends.fiveHour.series.length > 0) return 'fiveHour';
+  if (vm.trends.weekly.series.length > 0) return 'weekly';
+  if (vm.trends.other.series.length > 0) return 'other';
   return 'fiveHour';
 }
 
@@ -298,12 +298,14 @@ function renderModelsCard(vm: QuotaDashboardViewModel): string {
 function renderTrendsCard(vm: QuotaDashboardViewModel): string {
   activeTrendTab = pickDefaultTrendTab(vm);
   const allTabs: Array<{ key: TrendTab; label: string; count: number }> = [
-    { key: 'fiveHour', label: '5 小時額度', count: vm.trends.fiveHour.length },
-    { key: 'weekly', label: '每週額度', count: vm.trends.weekly.length },
-    { key: 'other', label: '其他額度', count: vm.trends.other.length },
+    { key: 'fiveHour', label: '5 小時額度', count: vm.trends.fiveHour.series.length },
+    { key: 'weekly', label: '每週額度', count: vm.trends.weekly.series.length },
+    { key: 'other', label: '其他額度', count: vm.trends.other.series.length },
   ];
   const tabs = allTabs.filter((t) => t.count > 0 || t.key === activeTrendTab);
-  const series: TrendSeries[] = vm.trends[activeTrendTab];
+  const activeTabInfo = allTabs.find((t) => t.key === activeTrendTab) ?? allTabs[0];
+  const analytics = vm.trends[activeTrendTab];
+  const series: TrendSeries[] = analytics.series;
 
   const legend = series
     .map(
@@ -311,6 +313,7 @@ function renderTrendsCard(vm: QuotaDashboardViewModel): string {
       <button class="lc-legend-pill ${hiddenSeries.has(s.groupId) ? 'muted' : ''}" data-toggle-series="${escapeHtml(s.groupId)}">
         <span class="lc-dot" style="background:${lcSeriesColor(idx)}"></span>
         <span>${escapeHtml(s.groupName)}</span>
+        <span style="color:var(--lc-text-muted);font-size:11px">${s.totalUsedPercent}%</span>
       </button>
     `,
     )
@@ -319,7 +322,7 @@ function renderTrendsCard(vm: QuotaDashboardViewModel): string {
   return `
     <section class="lc-card">
       <div class="lc-card-head">
-        <h2 class="lc-card-title">7-Day Quota Activity &amp; Trend</h2>
+        <h2 class="lc-card-title">7-Day Quota Usage &amp; Activity</h2>
         <div class="lc-actions">
           <div class="lc-tabs" role="tablist">
             ${tabs
@@ -336,7 +339,7 @@ function renderTrendsCard(vm: QuotaDashboardViewModel): string {
           }
         </div>
       </div>
-      ${renderSevenDayActivity(vm)}
+      ${renderSevenDayActivity(analytics, vm.summary.retentionDays, activeTabInfo.label)}
       ${legend ? `<div class="lc-legend">${legend}</div>` : ''}
       <div id="lc-trend-host"></div>
     </section>
@@ -410,7 +413,7 @@ function render(): void {
 
   const trendHost = document.getElementById('lc-trend-host');
   if (trendHost) {
-    renderLeetCodeTrendChart(trendHost, vm.trends[activeTrendTab], hiddenSeries);
+    renderLeetCodeTrendChart(trendHost, vm.trends[activeTrendTab].series, hiddenSeries);
   }
 
   ensureDelegatedEvents();
