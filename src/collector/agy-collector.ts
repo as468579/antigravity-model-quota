@@ -45,6 +45,18 @@ export function resolveAgyBinary(
   if (platform === 'win32') {
     const localAppData = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
     const appData = env.APPDATA || path.join(home, 'AppData', 'Roaming');
+    const wingetPackages = path.join(localAppData, 'Microsoft', 'WinGet', 'Packages');
+    if (fs.existsSync(wingetPackages)) {
+      try {
+        for (const entry of fs.readdirSync(wingetPackages, { withFileTypes: true })) {
+          if (entry.isDirectory() && entry.name.toLowerCase().includes('antigravitycli')) {
+            extraDirs.push(path.join(wingetPackages, entry.name));
+          }
+        }
+      } catch {
+        // Ignore directory read errors
+      }
+    }
     extraDirs.push(
       path.join(localAppData, 'Microsoft', 'WinGet', 'Links'),
       path.join(localAppData, 'Programs', 'agy'),
