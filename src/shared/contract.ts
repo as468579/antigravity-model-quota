@@ -1,4 +1,4 @@
-export const CONTRACT_VERSION = '1.1' as const;
+export const CONTRACT_VERSION = '1.2' as const;
 
 export type QuotaStatus =
   | 'ok'
@@ -92,19 +92,18 @@ export interface DashboardSummary {
   retentionDays: number;
 }
 
-export interface TrendPoint {
-  timestamp: string;
-  cumulativeUsedPercent: number;
-  deltaUsedPercent: number;
-  currentUsedPercent: number;
+export interface DailyUsagePoint {
+  dateKey: string;
+  label: string;
+  usedPercent: number;
 }
 
-export interface TrendSeries {
+export interface DailyGroupSeries {
   groupId: string;
   groupName: string;
   kind: BucketKind;
-  totalUsedPercent: number;
-  points: TrendPoint[];
+  todayUsedPercent: number;
+  points: DailyUsagePoint[];
 }
 
 export interface DailyGroupUsage {
@@ -123,9 +122,9 @@ export interface DailyUsageBucket {
 }
 
 export interface UsageBucketAnalytics {
-  series: TrendSeries[];
+  series: DailyGroupSeries[];
   dailyActivity: DailyUsageBucket[];
-  totalUsedPercent: number;
+  todayUsedPercent: number;
   activeDays: number;
 }
 

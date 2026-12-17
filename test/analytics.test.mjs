@@ -106,7 +106,7 @@ test('buildDashboardViewModel computes KPI highlights, deltas, trends, and cache
     preferences: { autoRefreshSeconds: 60 },
   });
 
-  assert.equal(vm.schemaVersion, '1.1');
+  assert.equal(vm.schemaVersion, '1.2');
   assert.equal(vm.usingCachedSnapshot, false);
   assert.equal(vm.summary.totalGroups, 2);
   assert.equal(vm.summary.healthyCount, 1);
@@ -116,14 +116,12 @@ test('buildDashboardViewModel computes KPI highlights, deltas, trends, and cache
   assert.equal(vm.groups[0].buckets[0].deltaPercent, -8);
   assert.equal(vm.groups[1].buckets[0].deltaPercent, -15);
   assert.equal(vm.trends.fiveHour.series.length, 2);
-  assert.equal(vm.trends.fiveHour.series[0].points.length, 2);
-  // First snapshot baseline: gemini used 20%, then +8% -> 28%
-  assert.equal(vm.trends.fiveHour.series[0].points[0].cumulativeUsedPercent, 20);
-  assert.equal(vm.trends.fiveHour.series[0].points[1].cumulativeUsedPercent, 28);
-  assert.equal(vm.trends.fiveHour.series[0].points[1].deltaUsedPercent, 8);
-  // Claude: used 70%, then +15% -> 85%
-  assert.equal(vm.trends.fiveHour.series[1].totalUsedPercent, 85);
   assert.equal(vm.trends.fiveHour.dailyActivity.length, 7);
+  // First snapshot baseline: gemini used 20%, then +8% -> today 28%
+  assert.equal(vm.trends.fiveHour.series[0].todayUsedPercent, 28);
+  // Claude: used 70%, then +15% -> today 85%
+  assert.equal(vm.trends.fiveHour.series[1].todayUsedPercent, 85);
+  assert.equal(vm.trends.fiveHour.todayUsedPercent, 113);
 
   // Error fallback preserves latest cached snapshot
   const fallbackVm = buildDashboardViewModel({
@@ -143,26 +141,33 @@ test('buildDashboardViewModel computes KPI highlights, deltas, trends, and cache
   assert.equal(fallbackVm.groups.length, 2);
 });
 
-test('cumulative usage accumulates across 5h bucket resets even beyond 100%', () => {
-  // Window 1: gemini 20% remaining (80% used), then resets to new window with 55% remaining (45% used)
-  const w1 = makeSnapshot('2026-12-17T02:00:00.000Z', 0.2, 1.0, '2026-12-17T05:00:00.000Z');
-  const w2 = makeSnapshot('2026-12-17T08:00:00.000Z', 0.55, 0.9, '2026-12-17T10:00:00.000Z');
+test('daily usage resets across calendar days, accumulates across 5h resets, and ignores same-window rolling wobble', () => {
+  // Day 1 (Dec 16 local noon): gemini 20% remaining (80% used)
+  const d1 = makeSnapshot('2026-12-16T04:00:00.000Z', 0.2, 1.0, '2026-12-16T07:00:00.000Z');
+  // Day 2 morning (Dec 17 local): new 5h window, gemini 91.7% remaining (8.3% used)
+  const d2a = makeSnapshot('2026-12-17T01:00:00.000Z', 0.917, 1.0, '2026-12-17T05:00:00.000Z');
+  // Same 5h window rolling wobble: remaining bounces up 91.7% -> 92.6% with IDENTICAL reset_time (must NOT double count!)
+  const d2b = makeSnapshot('2026-12-17T01:05:00.000Z', 0.926, 1.0, '2026-12-17T05:00:00.000Z');
+  // Later on Day 2: real 5h reset (new reset_time), uses 2.2% in new window
+  const d2c = makeSnapshot('2026-12-17T09:00:00.000Z', 0.978, 0.9, '2026-12-17T14:00:00.000Z');
 
   const vm = buildDashboardViewModel({
     collectorResult: {
       status: 'ok',
-      checkedAt: w2.timestamp,
+      checkedAt: d2c.timestamp,
       agyPath: 'agy.exe',
-      snapshot: w2,
+      snapshot: d2c,
     },
-    history: [w1, w2],
+    history: [d1, d2a, d2b, d2c],
     preferences: { autoRefreshSeconds: 0 },
   });
 
-  const geminiSeries = vm.trends.fiveHour.series.find((s) => s.groupId === 'gemini');
-  assert.equal(geminiSeries.points[0].cumulativeUsedPercent, 80);
-  assert.equal(geminiSeries.points[1].deltaUsedPercent, 45);
-  assert.equal(geminiSeries.points[1].cumulativeUsedPercent, 125);
-  assert.equal(geminiSeries.totalUsedPercent, 125);
-  assert.equal(vm.trends.fiveHour.totalUsedPercent, 135);
+  const gemini = vm.trends.fiveHour.series.find((s) => s.groupId === 'gemini');
+  // Today (last slot) should ONLY include Day 2 usage: 8.3% + 0% (wobble) + 2.2% = 10.5% (NOT Day 1's 80%!)
+  assert.equal(gemini.todayUsedPercent, 10.5);
+  // Yesterday (second-to-last slot) should independently hold Day 1's 80%
+  assert.equal(gemini.points[gemini.points.length - 2].usedPercent, 80);
+  assert.equal(gemini.points[gemini.points.length - 1].usedPercent, 10.5);
+  // Today total across both groups: 10.5% (gemini) + 10% (claude) = 20.5%
+  assert.equal(vm.trends.fiveHour.todayUsedPercent, 20.5);
 });

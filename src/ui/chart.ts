@@ -1,4 +1,7 @@
-import type { TrendSeries } from '../shared/contract.js';
+import type {
+  DailyGroupSeries,
+  DailyUsageBucket,
+} from '../shared/contract.js';
 
 const LC_PALETTE = [
   '#00b8a3',
@@ -21,14 +24,6 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function formatAxisTime(tsMs: number, spanMs: number): string {
-  const d = new Date(tsMs);
-  if (spanMs > 24 * 60 * 60 * 1000) {
-    return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  }
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-
 function computeNiceYMax(maxVal: number): number {
   if (maxVal <= 10) return 10;
   if (maxVal <= 20) return 20;
@@ -38,63 +33,53 @@ function computeNiceYMax(maxVal: number): number {
   return Math.ceil(maxVal / 50) * 50;
 }
 
-export function renderLeetCodeTrendChart(
+/**
+ * Renders a grouped daily usage bar chart (each calendar day calculated independently).
+ */
+export function renderDailyUsageChart(
   container: HTMLElement,
-  allSeries: TrendSeries[],
+  allSeries: DailyGroupSeries[],
+  dailyActivity: DailyUsageBucket[],
   hiddenGroupIds: Set<string>,
 ): void {
   const visible = allSeries
-    .map((s, idx) => ({ series: s, color: lcSeriesColor(idx), idx }))
+    .map((s, idx) => ({ series: s, color: lcSeriesColor(idx) }))
     .filter(({ series }) => !hiddenGroupIds.has(series.groupId));
 
-  const timestamps: number[] = [];
+  if (visible.length === 0 || dailyActivity.length === 0) {
+    container.innerHTML =
+      '<div class="lc-chart-empty">尚無每日使用量紀錄，點擊「立即刷新」即可開始記錄每日使用量。</div>';
+    return;
+  }
+
   let maxUsage = 0;
   for (const { series } of visible) {
     for (const p of series.points) {
-      const ms = new Date(p.timestamp).getTime();
-      if (Number.isFinite(ms)) timestamps.push(ms);
-      if (p.cumulativeUsedPercent > maxUsage) {
-        maxUsage = p.cumulativeUsedPercent;
-      }
+      if (p.usedPercent > maxUsage) maxUsage = p.usedPercent;
     }
-  }
-
-  if (timestamps.length === 0) {
-    container.innerHTML =
-      '<div class="lc-chart-empty">尚無使用量紀錄，點擊「立即刷新」累積快照後將自動繪製累計使用曲線。</div>';
-    return;
   }
 
   const width = 880;
   const height = 240;
-  const pad = { top: 18, right: 20, bottom: 32, left: 48 };
+  const pad = { top: 20, right: 20, bottom: 34, left: 48 };
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
 
-  const minTs = Math.min(...timestamps);
-  const maxTs = Math.max(...timestamps);
-  const spanMs = Math.max(maxTs - minTs, 60_000);
   const yMax = computeNiceYMax(maxUsage);
+  const dayCount = dailyActivity.length;
+  const slotW = plotW / dayCount;
+  const groupGap = 4;
+  const clusterW = Math.min(slotW * 0.66, visible.length * 32 + (visible.length - 1) * groupGap);
+  const barW = Math.max(
+    10,
+    (clusterW - groupGap * (visible.length - 1)) / visible.length,
+  );
+  const bottomY = pad.top + plotH;
 
-  const xOf = (ts: number): number => {
-    if (maxTs === minTs) return pad.left + plotW / 2;
-    return pad.left + ((ts - minTs) / (maxTs - minTs)) * plotW;
-  };
   const yOf = (val: number): number => {
     const clamped = Math.max(0, Math.min(yMax, val));
     return pad.top + ((yMax - clamped) / yMax) * plotH;
   };
-
-  const defs = visible
-    .map(
-      ({ color, idx }) => `
-      <linearGradient id="lc-area-${idx}" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="${color}" stop-opacity="0.24" />
-        <stop offset="100%" stop-color="${color}" stop-opacity="0.0" />
-      </linearGradient>
-    `,
-    )
-    .join('');
 
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map((r) => Math.round(yMax * r * 10) / 10);
   const yGrid = yTicks
@@ -109,130 +94,110 @@ export function renderLeetCodeTrendChart(
     })
     .join('');
 
-  const xCount = maxTs === minTs ? 1 : 5;
-  const xLabels = Array.from({ length: xCount }, (_, i) => {
-    const ts =
-      xCount === 1 ? minTs : minTs + ((maxTs - minTs) * i) / (xCount - 1);
-    return `<text x="${xOf(ts)}" y="${height - 9}" text-anchor="middle" fill="var(--lc-text-muted)" font-size="11">${escapeHtml(formatAxisTime(ts, spanMs))}</text>`;
-  }).join('');
+  const barsAndLabels = dailyActivity
+    .map((day, dayIdx) => {
+      const slotLeft = pad.left + dayIdx * slotW;
+      const slotCenter = slotLeft + slotW / 2;
+      const clusterLeft = slotCenter - clusterW / 2;
 
-  const bottomY = yOf(0);
-  const layers = visible
-    .map(({ series, color, idx }) => {
-      const pts = series.points
-        .map((p) => ({
-          x: xOf(new Date(p.timestamp).getTime()),
-          y: yOf(p.cumulativeUsedPercent),
-        }))
-        .filter((p) => Number.isFinite(p.x));
-
-      const lineD = pts
-        .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-        .join(' ');
-
-      const areaD =
-        pts.length > 1
-          ? `${lineD} L ${pts[pts.length - 1].x.toFixed(1)} ${bottomY.toFixed(1)} L ${pts[0].x.toFixed(1)} ${bottomY.toFixed(1)} Z`
-          : '';
-
-      const dots = pts
-        .map(
-          (p) =>
-            `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.5" fill="${color}" stroke="var(--lc-card)" stroke-width="1.6" />`,
-        )
+      const dayBars = visible
+        .map(({ series, color }, sIdx) => {
+          const pt = series.points[dayIdx];
+          const val = pt ? pt.usedPercent : 0;
+          const x = clusterLeft + sIdx * (barW + groupGap);
+          const y = yOf(val);
+          const barH = Math.max(val > 0 ? 4 : 0, bottomY - y);
+          const barY = bottomY - barH;
+          const valueLabel =
+            val > 0
+              ? `<text x="${(x + barW / 2).toFixed(1)}" y="${Math.max(pad.top + 10, barY - 5).toFixed(1)}" text-anchor="middle" fill="var(--lc-text-secondary)" font-size="10.5" font-weight="600">${val}%</text>`
+              : '';
+          return `
+            <rect x="${x.toFixed(1)}" y="${barY.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}"
+                  rx="4" ry="4" fill="${color}" />
+            ${valueLabel}
+          `;
+        })
         .join('');
 
+      const isToday = dayIdx === dayCount - 1;
+      const xLabel = `<text x="${slotCenter.toFixed(1)}" y="${height - 10}" text-anchor="middle"
+        fill="${isToday ? 'var(--lc-text)' : 'var(--lc-text-muted)'}"
+        font-weight="${isToday ? '700' : '500'}" font-size="11">${escapeHtml(isToday ? `${day.label} (今)` : day.label)}</text>`;
+
       return `
-        ${areaD ? `<path d="${areaD}" fill="url(#lc-area-${idx})" />` : ''}
-        ${pts.length > 1 ? `<path d="${lineD}" fill="none" stroke="${color}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />` : ''}
-        ${dots}
+        <g class="lc-day-col" data-day-idx="${dayIdx}">
+          <rect class="lc-day-bg" x="${(slotLeft + 4).toFixed(1)}" y="${pad.top}" width="${(slotW - 8).toFixed(1)}" height="${plotH}"
+                rx="6" fill="var(--lc-surface-hover)" opacity="0" />
+          ${dayBars}
+          ${xLabel}
+          <rect class="lc-day-hit" data-day-idx="${dayIdx}" x="${slotLeft.toFixed(1)}" y="${pad.top}" width="${slotW.toFixed(1)}" height="${plotH}"
+                fill="transparent" style="cursor:pointer" />
+        </g>
       `;
     })
     .join('');
 
-  const uniqueTs = Array.from(new Set(timestamps)).sort((a, b) => a - b);
-
   container.innerHTML = `
     <div class="lc-chart-wrap">
-      <svg class="lc-chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="近 7 天累計使用量曲線">
-        <defs>${defs}</defs>
+      <svg class="lc-chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="每日使用量長條圖">
         ${yGrid}
-        ${xLabels}
-        <line id="lc-hover-line" x1="0" y1="${pad.top}" x2="0" y2="${bottomY}"
-              stroke="var(--lc-brand)" stroke-dasharray="3 3" opacity="0.7" style="display:none" />
-        ${layers}
-        <rect id="lc-chart-hit" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}"
-              fill="transparent" style="cursor:crosshair" />
+        ${barsAndLabels}
       </svg>
       <div id="lc-tooltip" class="lc-tooltip" style="display:none"></div>
     </div>
   `;
 
   const svg = container.querySelector('svg');
-  const hit = container.querySelector('#lc-chart-hit');
-  const hoverLine = container.querySelector('#lc-hover-line') as SVGLineElement | null;
   const tooltip = container.querySelector('#lc-tooltip') as HTMLElement | null;
-  if (!svg || !hit || !hoverLine || !tooltip) return;
+  if (!svg || !tooltip) return;
 
-  hit.addEventListener('mousemove', (e) => {
-    const me = e as MouseEvent;
-    const rect = svg.getBoundingClientRect();
-    const relX = ((me.clientX - rect.left) / rect.width) * width;
+  const dayCols = container.querySelectorAll<SVGGElement>('.lc-day-col');
+  dayCols.forEach((col) => {
+    const idx = Number(col.dataset.dayIdx);
+    const bg = col.querySelector<SVGRectElement>('.lc-day-bg');
+    const hit = col.querySelector<SVGRectElement>('.lc-day-hit');
+    if (!hit || !bg) return;
 
-    let nearest = uniqueTs[0];
-    let best = Infinity;
-    for (const ts of uniqueTs) {
-      const dist = Math.abs(xOf(ts) - relX);
-      if (dist < best) {
-        best = dist;
-        nearest = ts;
-      }
-    }
+    hit.addEventListener('mouseenter', () => {
+      bg.setAttribute('opacity', '0.45');
+      const day = dailyActivity[idx];
+      if (!day) return;
 
-    const x = xOf(nearest);
-    hoverLine.setAttribute('x1', x.toFixed(1));
-    hoverLine.setAttribute('x2', x.toFixed(1));
-    hoverLine.style.display = 'block';
+      const rows = visible
+        .map(({ series, color }) => {
+          const val = series.points[idx]?.usedPercent ?? 0;
+          return `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:4px">
+              <span style="display:inline-flex;align-items:center;gap:6px">
+                <span class="lc-dot" style="background:${color}"></span>
+                <span>${escapeHtml(series.groupName)}</span>
+              </span>
+              <strong>${val}%</strong>
+            </div>
+          `;
+        })
+        .join('');
 
-    const rows = visible
-      .map(({ series, color }) => {
-        const pt = series.points.find(
-          (p) => new Date(p.timestamp).getTime() === nearest,
-        );
-        if (!pt) return '';
-        const inc =
-          pt.deltaUsedPercent > 0
-            ? `<span style="color:var(--lc-brand);font-size:11px;margin-left:4px">(+${pt.deltaUsedPercent}%)</span>`
-            : '';
-        return `
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:4px">
-            <span style="display:inline-flex;align-items:center;gap:6px">
-              <span class="lc-dot" style="background:${color}"></span>
-              <span>${escapeHtml(series.groupName)}</span>
-            </span>
-            <span><strong>${pt.cumulativeUsedPercent}%</strong>${inc}</span>
-          </div>
-        `;
-      })
-      .filter(Boolean)
-      .join('');
+      tooltip.innerHTML = `
+        <div style="color:var(--lc-text-muted);font-size:11px;margin-bottom:4px">
+          ${escapeHtml(day.label)} · 當日使用量（${day.snapshotCount} 筆快照）
+        </div>
+        ${rows}
+      `;
+      tooltip.style.display = 'block';
 
-    tooltip.innerHTML = `
-      <div style="color:var(--lc-text-muted);font-size:11px;margin-bottom:4px">
-        ${escapeHtml(new Date(nearest).toLocaleString())} · 累計使用量
-      </div>
-      ${rows}
-    `;
-    tooltip.style.display = 'block';
+      const rect = svg.getBoundingClientRect();
+      const centerRatio = (pad.left + (idx + 0.5) * slotW) / width;
+      const leftPx = centerRatio * rect.width;
+      const placeRight = centerRatio < 0.65;
+      tooltip.style.left = placeRight ? `${leftPx + 14}px` : `${Math.max(8, leftPx - 205)}px`;
+      tooltip.style.top = '12px';
+    });
 
-    const leftPx = (x / width) * rect.width;
-    const placeRight = leftPx < rect.width * 0.65;
-    tooltip.style.left = placeRight ? `${leftPx + 12}px` : `${Math.max(8, leftPx - 210)}px`;
-    tooltip.style.top = '10px';
-  });
-
-  hit.addEventListener('mouseleave', () => {
-    hoverLine.style.display = 'none';
-    tooltip.style.display = 'none';
+    hit.addEventListener('mouseleave', () => {
+      bg.setAttribute('opacity', '0');
+      tooltip.style.display = 'none';
+    });
   });
 }

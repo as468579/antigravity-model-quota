@@ -1,11 +1,11 @@
 import type {
+  DailyGroupSeries,
   ModelGroupView,
   QuotaBucketView,
   QuotaDashboardViewModel,
-  TrendSeries,
 } from '../shared/contract.js';
 import { createQuotaBridge } from './sdk/bridge.js';
-import { lcSeriesColor, renderLeetCodeTrendChart } from './chart.js';
+import { lcSeriesColor, renderDailyUsageChart } from './chart.js';
 import { renderLeetCodeRing, renderSevenDayActivity } from './ring.js';
 
 type TrendTab = 'fiveHour' | 'weekly' | 'other';
@@ -305,7 +305,7 @@ function renderTrendsCard(vm: QuotaDashboardViewModel): string {
   const tabs = allTabs.filter((t) => t.count > 0 || t.key === activeTrendTab);
   const activeTabInfo = allTabs.find((t) => t.key === activeTrendTab) ?? allTabs[0];
   const analytics = vm.trends[activeTrendTab];
-  const series: TrendSeries[] = analytics.series;
+  const series: DailyGroupSeries[] = analytics.series;
 
   const legend = series
     .map(
@@ -313,7 +313,7 @@ function renderTrendsCard(vm: QuotaDashboardViewModel): string {
       <button class="lc-legend-pill ${hiddenSeries.has(s.groupId) ? 'muted' : ''}" data-toggle-series="${escapeHtml(s.groupId)}">
         <span class="lc-dot" style="background:${lcSeriesColor(idx)}"></span>
         <span>${escapeHtml(s.groupName)}</span>
-        <span style="color:var(--lc-text-muted);font-size:11px">${s.totalUsedPercent}%</span>
+        <span style="color:var(--lc-text-muted);font-size:11px">今日 ${s.todayUsedPercent}%</span>
       </button>
     `,
     )
@@ -322,7 +322,7 @@ function renderTrendsCard(vm: QuotaDashboardViewModel): string {
   return `
     <section class="lc-card">
       <div class="lc-card-head">
-        <h2 class="lc-card-title">7-Day Quota Usage &amp; Activity</h2>
+        <h2 class="lc-card-title">Daily Quota Usage</h2>
         <div class="lc-actions">
           <div class="lc-tabs" role="tablist">
             ${tabs
@@ -413,7 +413,12 @@ function render(): void {
 
   const trendHost = document.getElementById('lc-trend-host');
   if (trendHost) {
-    renderLeetCodeTrendChart(trendHost, vm.trends[activeTrendTab].series, hiddenSeries);
+    renderDailyUsageChart(
+      trendHost,
+      vm.trends[activeTrendTab].series,
+      vm.trends[activeTrendTab].dailyActivity,
+      hiddenSeries,
+    );
   }
 
   ensureDelegatedEvents();

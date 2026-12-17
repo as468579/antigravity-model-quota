@@ -115,13 +115,13 @@ export function renderSevenDayActivity(
     <div class="lc-activity-strip">
       <div>
         <div style="font-size:13px;font-weight:650">
-          近 ${retentionDays} 天累計使用量（${escapeHtml(bucketTabLabel)}）：<span style="color:var(--lc-brand)">${analytics.totalUsedPercent}%</span>
+          今日使用量（${escapeHtml(bucketTabLabel)}）：<span style="color:var(--lc-brand)">${analytics.todayUsedPercent}%</span>
         </div>
         <div style="font-size:11.5px;color:var(--lc-text-muted)">
-          活躍監控天數 ${analytics.activeDays} / ${retentionDays} 天 · 方塊深淺代表當日實際消耗強度（可跨重置累加）
+          每日獨立計算（隔日歸零）· 活躍天數 ${analytics.activeDays} / ${retentionDays} 天
         </div>
       </div>
-      <div class="lc-heat-row" aria-label="近 7 天每日使用量熱圖">
+      <div class="lc-heat-row" aria-label="每日使用量方塊">
         ${cellsHtml}
       </div>
     </div>

@@ -2,6 +2,7 @@ import {
   CONTRACT_VERSION,
   type BucketKind,
   type CollectorResult,
+  type DailyGroupSeries,
   type DailyUsageBucket,
   type DashboardSummary,
   type DashboardTrends,
@@ -11,7 +12,6 @@ import {
   type QuotaBucketView,
   type QuotaDashboardViewModel,
   type QuotaSnapshot,
-  type TrendSeries,
   type UsageBucketAnalytics,
   type UserPreferences,
 } from '../shared/contract.js';
@@ -144,6 +144,11 @@ function buildSummary(
   };
 }
 
+/**
+ * Determines whether a bucket transitioned to a brand-new reset window.
+ * If both resetTime timestamps are present and match within drift tolerance,
+ * a small drop in used % is rolling regeneration within the SAME window (NOT a reset).
+ */
 function didBucketReset(
   prevUsed: number,
   prevResetTime: string | null,
@@ -153,23 +158,18 @@ function didBucketReset(
   if (prevResetTime && currResetTime) {
     const prevMs = new Date(prevResetTime).getTime();
     const currMs = new Date(currResetTime).getTime();
-    if (
-      Number.isFinite(prevMs) &&
-      Number.isFinite(currMs) &&
-      Math.abs(currMs - prevMs) > RESET_TIME_DRIFT_MS
-    ) {
-      return true;
+    if (Number.isFinite(prevMs) && Number.isFinite(currMs)) {
+      return Math.abs(currMs - prevMs) > RESET_TIME_DRIFT_MS;
     }
   }
-  // Significant drop in used % (remaining jumped back up) indicates a reset
-  return currUsed + 0.5 < prevUsed;
+  // Fallback only when resetTime metadata is absent
+  return currUsed + 5 < prevUsed;
 }
 
-interface GroupTracker {
-  series: TrendSeries;
+interface BucketCursor {
+  groupName: string;
   lastUsed: number;
   lastResetTime: string | null;
-  cumulativeUsed: number;
 }
 
 function buildUsageAnalyticsForKind(
@@ -177,16 +177,17 @@ function buildUsageAnalyticsForKind(
   kind: BucketKind,
   referenceDate: Date,
 ): UsageBucketAnalytics {
-  const trackers = new Map<string, GroupTracker>();
+  const cursors = new Map<string, BucketCursor>();
+  const groupNames = new Map<string, string>();
 
-  // Prepare 7 calendar days ending on referenceDate (local time)
+  // Prepare 7 independent calendar days ending on referenceDate (local time)
   const dailyMap = new Map<
     string,
     {
       dateKey: string;
       label: string;
       snapshotTimestamps: Set<string>;
-      groupTotals: Map<string, { groupName: string; used: number }>;
+      groupTotals: Map<string, number>;
     }
   >();
   const dayOrder: string[] = [];
@@ -213,85 +214,58 @@ function buildUsageAnalyticsForKind(
       const matchingBuckets = group.buckets.filter((b) => b.kind === kind);
       if (matchingBuckets.length === 0) continue;
 
-      // Track the most constrained bucket of this kind within the group
       const activeBucket = matchingBuckets.reduce((min, b) =>
         b.remainingPercent < min.remainingPercent ? b : min,
       );
       const currUsed = round1(clampPercent(100 - activeBucket.remainingPercent));
+      groupNames.set(group.id, group.name);
 
-      let tracker = trackers.get(group.id);
+      const cursor = cursors.get(group.id);
       let deltaUsed = 0;
 
-      if (!tracker) {
-        // First snapshot includes current bucket usage as starting baseline
+      if (!cursor) {
+        // First observed snapshot includes current bucket usage as baseline
         deltaUsed = currUsed;
-        tracker = {
-          series: {
-            groupId: group.id,
-            groupName: group.name,
-            kind,
-            totalUsedPercent: deltaUsed,
-            points: [],
-          },
+        cursors.set(group.id, {
+          groupName: group.name,
           lastUsed: currUsed,
           lastResetTime: activeBucket.resetTime,
-          cumulativeUsed: deltaUsed,
-        };
-        trackers.set(group.id, tracker);
+        });
       } else {
-        tracker.series.groupName = group.name;
+        cursor.groupName = group.name;
         const reset = didBucketReset(
-          tracker.lastUsed,
-          tracker.lastResetTime,
+          cursor.lastUsed,
+          cursor.lastResetTime,
           currUsed,
           activeBucket.resetTime,
         );
         deltaUsed = reset
           ? currUsed
-          : Math.max(0, round1(currUsed - tracker.lastUsed));
-        tracker.cumulativeUsed = round1(tracker.cumulativeUsed + deltaUsed);
-        tracker.lastUsed = currUsed;
-        tracker.lastResetTime = activeBucket.resetTime;
-        tracker.series.totalUsedPercent = tracker.cumulativeUsed;
+          : Math.max(0, round1(currUsed - cursor.lastUsed));
+        cursor.lastUsed = currUsed;
+        cursor.lastResetTime = activeBucket.resetTime;
       }
-
-      tracker.series.points.push({
-        timestamp: snap.timestamp,
-        cumulativeUsedPercent: tracker.cumulativeUsed,
-        deltaUsedPercent: deltaUsed,
-        currentUsedPercent: currUsed,
-      });
 
       if (dayEntry) {
         dayEntry.snapshotTimestamps.add(snap.timestamp);
-        const existing = dayEntry.groupTotals.get(group.id);
-        if (existing) {
-          existing.groupName = group.name;
-          existing.used = round1(existing.used + deltaUsed);
-        } else {
-          dayEntry.groupTotals.set(group.id, {
-            groupName: group.name,
-            used: deltaUsed,
-          });
-        }
+        const prevDayTotal = dayEntry.groupTotals.get(group.id) ?? 0;
+        dayEntry.groupTotals.set(group.id, round1(prevDayTotal + deltaUsed));
       }
     }
   }
 
-  const series = Array.from(trackers.values()).map((t) => t.series);
-  const totalUsedPercent = round1(
-    series.reduce((sum, s) => sum + s.totalUsedPercent, 0),
-  );
+  const groupIds = Array.from(groupNames.keys());
+  const todayKey = dayOrder[dayOrder.length - 1];
 
   const dailyActivity: DailyUsageBucket[] = dayOrder.map((key) => {
     const entry = dailyMap.get(key)!;
-    const byGroup = Array.from(entry.groupTotals.entries()).map(
-      ([groupId, val]) => ({
-        groupId,
-        groupName: val.groupName,
-        usedPercent: val.used,
-      }),
-    );
+    const byGroup = groupIds
+      .filter((id) => entry.groupTotals.has(id))
+      .map((id) => ({
+        groupId: id,
+        groupName: groupNames.get(id) ?? id,
+        usedPercent: entry.groupTotals.get(id) ?? 0,
+      }));
     const dayTotal = round1(byGroup.reduce((sum, g) => sum + g.usedPercent, 0));
     return {
       dateKey: entry.dateKey,
@@ -303,6 +277,27 @@ function buildUsageAnalyticsForKind(
     };
   });
 
+  const series: DailyGroupSeries[] = groupIds.map((groupId) => {
+    const points = dayOrder.map((key) => {
+      const entry = dailyMap.get(key)!;
+      return {
+        dateKey: entry.dateKey,
+        label: entry.label,
+        usedPercent: entry.groupTotals.get(groupId) ?? 0,
+      };
+    });
+    const todayUsedPercent = dailyMap.get(todayKey)?.groupTotals.get(groupId) ?? 0;
+    return {
+      groupId,
+      groupName: groupNames.get(groupId) ?? groupId,
+      kind,
+      todayUsedPercent,
+      points,
+    };
+  });
+
+  const todayBucket = dailyActivity[dailyActivity.length - 1];
+  const todayUsedPercent = todayBucket ? todayBucket.totalUsedPercent : 0;
   const activeDays = dailyActivity.filter(
     (d) => d.totalUsedPercent > 0 || d.snapshotCount > 0,
   ).length;
@@ -310,7 +305,7 @@ function buildUsageAnalyticsForKind(
   return {
     series,
     dailyActivity,
-    totalUsedPercent,
+    todayUsedPercent,
     activeDays,
   };
 }
